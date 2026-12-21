@@ -5,6 +5,12 @@
 //   a  run all the tests again
 //   e  toggle ENABLE_RX and print the RX level (to probe the board with a multimeter)
 //   r  watch the RX pin for 1 s and report its level and number of changes
+//   p  switch the RX pin between D3 and D1, then run all the tests again
+//
+// RX is read on D3 by default (original wiring). For a board rewired per issue #31 (RX on D1 with an
+// external pull-up to 3.3 V), set RX_PIN to D1 below or press p at runtime.
+// The pin is read without the internal pull-up, so a missing external pull-up on D1 shows up as a
+// LOW or unstable idle level.
 //
 // Tests:
 //   1. Static: RX level with ENABLE_RX off, then on, nothing transmitted.
@@ -17,7 +23,7 @@
 
 #include <ESP8266WiFi.h>
 
-#define RX_PIN D3
+#define RX_PIN D3 // D3 (original wiring) or D1 (issue #31 rewiring)
 #define TX_PIN D4
 #define ENABLE_RX D2 // LOW = RX enabled (optocoupler LED on), HIGH = RX disabled
 
@@ -26,6 +32,13 @@
 
 #define RX_ON LOW
 #define RX_OFF HIGH
+
+static uint8_t rxPin = RX_PIN;
+
+static const char *rxPinName()
+{
+    return rxPin == D1 ? "D1" : rxPin == D3 ? "D3" : "?";
+}
 
 struct Edge
 {
@@ -65,7 +78,7 @@ static void capture(const uint8_t *frame, uint8_t len, uint32_t windowUs)
     delay(5);
     edgeCount = 0;
     overflow = false;
-    startLevel = digitalRead(RX_PIN);
+    startLevel = digitalRead(rxPin);
     uint8_t last = startLevel;
     uint8_t txIndex = 0;
     uint32_t t0 = micros();
@@ -76,7 +89,7 @@ static void capture(const uint8_t *frame, uint8_t len, uint32_t windowUs)
             break;
         if (txIndex < txCount && now >= (uint32_t)(txIndex * BIT_US))
             digitalWrite(TX_PIN, tx[txIndex++]);
-        uint8_t level = digitalRead(RX_PIN);
+        uint8_t level = digitalRead(rxPin);
         if (level != last)
         {
             if (edgeCount < MAX_EDGES)
@@ -156,7 +169,7 @@ static StaticResult staticLevel(uint8_t enable)
 static void runAll()
 {
     Serial.println();
-    Serial.println("=== RX hardware path test ===");
+    Serial.printf("=== RX hardware path test (RX on %s) ===\n", rxPinName());
 
     // 1. Static levels
     StaticResult off = staticLevel(RX_OFF);
@@ -204,6 +217,7 @@ static void runAll()
         if (off.level == on.level)
             Serial.println("      ENABLE_RX has no effect on RX: check the ENABLE_RX optocoupler and the RX optocoupler.");
         Serial.println("      Also check that the stove is connected and powered (it supplies the bus), and the TX optocoupler.");
+        Serial.printf("      If the RX wire goes to %s instead of %s, press p.\n", rxPin == D1 ? "D3" : "D1", rxPinName());
     }
     else if (edgesDisabled > 0)
         Serial.println("FAIL: RX moves while ENABLE_RX is off: the ENABLE_RX optocoupler does not block (shorted / always on?).");
@@ -215,8 +229,10 @@ static void runAll()
         Serial.println("PARTIAL: TX, ENABLE_RX and RX optocouplers work (echo OK) but the stove did not answer.");
     else
         Serial.println("FAIL: RX moves but the bytes are not readable: check the RX optocoupler (slow edges?) and the bus wiring.");
+    if (rxPin == D1 && (off.level == LOW || off.changes))
+        Serial.println("Note: D1 idles LOW or unstable with ENABLE_RX off: check the external pull-up (4.7-10 kOhm to 3.3 V).");
     manualEnable = RX_OFF;
-    Serial.println("Commands: a = run again, e = toggle ENABLE_RX, r = watch RX for 1 s");
+    Serial.println("Commands: a = run again, e = toggle ENABLE_RX, r = watch RX for 1 s, p = switch RX pin D3/D1");
 }
 
 // ---------------------------------------------------------------------------
@@ -228,7 +244,7 @@ void setup()
     digitalWrite(ENABLE_RX, RX_OFF);
     pinMode(TX_PIN, OUTPUT);
     digitalWrite(TX_PIN, HIGH); // Idle
-    pinMode(RX_PIN, INPUT);
+    pinMode(rxPin, INPUT);
     Serial.begin(115200);
     delay(2000);
     runAll();
@@ -247,7 +263,14 @@ void loop()
         digitalWrite(ENABLE_RX, manualEnable);
         delay(20);
         Serial.printf("ENABLE_RX %s (pin %s), RX = %s\n", manualEnable == RX_ON ? "ON" : "OFF",
-                      manualEnable ? "HIGH" : "LOW", digitalRead(RX_PIN) ? "HIGH" : "LOW");
+                      manualEnable ? "HIGH" : "LOW", digitalRead(rxPin) ? "HIGH" : "LOW");
+    }
+    else if (c == 'p')
+    {
+        rxPin = rxPin == D1 ? D3 : D1;
+        pinMode(rxPin, INPUT);
+        Serial.printf("RX pin is now %s\n", rxPinName());
+        runAll();
     }
     else if (c == 'r')
     {

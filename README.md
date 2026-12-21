@@ -21,7 +21,7 @@ This Arduino program allows to control easily via MQTT a pellet stove equipped w
 **Discord server: https://github.com/philibertc/micronova_controller/discussions/63**
 
 ## Troubleshooting: ON works but no values appear and OFF does nothing ([#31](https://github.com/philibertc/micronova_controller/issues/31))
-This means the stove's replies are not received. On some Wemos D1 mini clones, D3 (GPIO0, also used for booting) never reads LOW.
+This means the stove's replies are not received. On some Wemos D1 mini, D3 (GPIO0, also used for booting) never reads LOW.
 1. Flash `tests/esp8266/test4_rx_path.ino` and open the serial monitor at 115200 baud: it checks the TX, RX and ENABLE_RX optocouplers and tells you which one fails.
 2. If the RX path is at fault, move the RX wire from D3 to **D1**, add a **4.7–10 kΩ pull-up** between D1 and 3.3 V, then use `#define RX_PIN D1` in `micronova_controller.ino` (the line is already there, commented out).
 
