@@ -27,6 +27,7 @@ void stoveBegin()
     pinMode(ENABLE_RX, OUTPUT);
     digitalWrite(ENABLE_RX, HIGH); // The LED of the optocoupler is off
     StoveSerial.begin(STOVE_BAUD, STOVE_SERIAL_MODE, RX_PIN, TX_PIN, false, 256);
+    pinMode(RX_PIN, INPUT_PULLUP); // Backup only: too weak for the PC817 alone, keep the external pull-up
     memset(&stoveData, 0, sizeof(stoveData));
     stoveData.state = -1;
 }
@@ -49,7 +50,8 @@ ReadResult stoveReadRegister(uint8_t code, uint8_t address, uint8_t &value, uint
         uint8_t b = StoveSerial.read();
         if (count < 2)
             rx[count] = b;
-        count++;
+        if (count < 255) // The RX buffer holds 256 bytes: don't wrap back to 0 ("no reply")
+            count++;
     }
     digitalWrite(ENABLE_RX, HIGH);
 
@@ -151,8 +153,8 @@ static void writeState(uint8_t value)
 
 bool stoveTurnOn(bool force)
 {
-    int s = stoveData.state;
-    if (!force && !(s == 0 || s > 5))
+    int s = stoveData.state; // -1 = unknown (no reply yet): send anyway
+    if (!force && !(s < 0 || s == 0 || s > 5))
         return false;
     writeState(STOVE_CMD_ON);
     return true;
@@ -160,8 +162,8 @@ bool stoveTurnOn(bool force)
 
 bool stoveTurnOff(bool force)
 {
-    int s = stoveData.state;
-    if (!force && !(s > 0 && s < 6))
+    int s = stoveData.state; // -1 = unknown (no reply yet): send anyway
+    if (!force && !(s < 0 || (s > 0 && s < 6)))
         return false;
     writeState(STOVE_CMD_OFF);
     return true;

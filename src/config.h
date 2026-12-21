@@ -11,7 +11,11 @@
 // Pins (Micronova Controller PCB, ESP8266 / Wemos D1 mini)
 // ---------------------------------------------------------------------------
 #define RESET_PIN D5 // Short to GND to erase the WiFi credentials and open the setup portal
+// RX defaults to D3 (GPIO0), as wired on existing boards. On some D1 mini clones
+// D3 never reads LOW (issue #31): move the RX wire to D1, add an external
+// 4.7-10 kOhm pull-up to 3.3 V, then use the D1 line instead.
 #define RX_PIN D3
+//#define RX_PIN D1
 #define TX_PIN D4
 #define ENABLE_RX D2 // Drives the optocoupler LED of the RX line (LOW = listening)
 

@@ -53,7 +53,8 @@ bool pollDue();
 
 // Commands -----------------------------------------------------------------
 // turnOn/turnOff only send the command when it makes sense for the current state
-// (same rules as the original firmware) unless force is true. They return true if a command was sent.
+// (same rules as the original firmware) unless force is true. Both are sent when the state is
+// still unknown, so the stove can be controlled even if its replies are not received. They return true if a command was sent.
 bool stoveTurnOn(bool force = false);
 bool stoveTurnOff(bool force = false);
 void stoveForceOff();
