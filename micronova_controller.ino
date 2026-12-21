@@ -9,7 +9,11 @@
 SoftwareSerial StoveSerial;
 #define SERIAL_MODE SWSERIAL_8N2 //8 data bits, parity none, 2 stop bits
 #define RESET_PIN D5
+// RX defaults to D3 (GPIO0), as wired on existing boards. On some D1 mini clones
+// D3 never reads LOW (issue #31): move the RX wire to D1, add an external
+// 4.7-10 kOhm pull-up to 3.3 V, then use the D1 line instead.
 #define RX_PIN D3
+//#define RX_PIN D1
 #define TX_PIN D4
 #define ENABLE_RX D2
 
@@ -49,7 +53,6 @@ const char forceOff[4] = {0x80, 0x21, 0x00, 0xA1};
 
 #define stoveStateAddr 0x21
 #define ambTempAddr 0x01
-#define ambTempAddr 0x01
 #define tempSetAddr 0x7D
 #define tempGetAddr 0x9D
 #define pwrSetAddr 0x7F
@@ -59,6 +62,9 @@ const char forceOff[4] = {0x80, 0x21, 0x00, 0xA1};
 #define waterTempAddr 0x03
 //#define waterSetAddr 0x36
 #define waterPresAddr 0x3C
+
+volatile bool resetRequested = false;
+bool stateKnown = false; //True once the stove has answered a state request
 
 uint8_t stoveState, tempSet, pwrSet, fumesTemp, flamePower, waterTemp /*, waterSet*/;
 float ambTemp, waterPres;
@@ -83,8 +89,6 @@ void reconnect() //Connect to MQTT server
     //Loop until we're reconnected
     while (!client.connected())
     {
-        Serial.println(mqtt_user);
-        Serial.println(mqtt_pass);
         Serial.print("Attempting MQTT connection...");
         String clientId = "ESPClient-";
         clientId += String(random(0xffff), HEX); //Random client ID
@@ -98,8 +102,12 @@ void reconnect() //Connect to MQTT server
             Serial.print("failed, rc=");
             Serial.print(client.state());
             Serial.println(" try again in 5 seconds");
-            //Wait 5 seconds before retrying
-            delay(5000);
+            //Wait 5 seconds before retrying, still honouring the reset pin
+            for (int i = 0; i < 50; i++)
+            {
+                handleResetRequest();
+                delay(100);
+            }
         }
     }
     if (client.connected())
@@ -145,11 +153,60 @@ void reconnect() //Connect to MQTT server
     }
 }
 
-void IRAM_ATTR fullReset() //Reset all the settings but without erasing the program
+void fullReset() //Reset all the settings but without erasing the program
 {
     Serial.println("Resetting…");
     wm.resetSettings();
     ESP.restart();
+}
+
+void IRAM_ATTR onResetPin() //ISR: only raise a flag, the reset itself runs in loop()
+{
+    resetRequested = true;
+}
+
+void handleResetRequest() //Debounce the reset pin, then reset if it is still held LOW
+{
+    if (!resetRequested)
+    {
+        return;
+    }
+    delay(50);
+    if (digitalRead(RESET_PIN) == LOW)
+    {
+        fullReset();
+    }
+    resetRequested = false;
+}
+
+void sendStoveOn() //Only when the stove is off, or its state is unknown (stoveState is 0 until the first reply)
+{
+    if (stoveState == 0 || stoveState > 5)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            StoveSerial.write(stoveOn[i]);
+            delay(1);
+        }
+    }
+    client.publish(onoff_topic, "ON", true);
+    delay(1000);
+    getStates();
+}
+
+void sendStoveOff() //When the stove is running, or when its state is unknown (no reply received yet)
+{
+    if (!stateKnown || (stoveState > 0 && stoveState < 6))
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            StoveSerial.write(stoveOff[i]);
+            delay(1);
+        }
+    }
+    client.publish(onoff_topic, "OFF", true);
+    delay(1000);
+    getStates();
 }
 
 void callback(char *topic, byte *payload, unsigned int length)
@@ -163,77 +220,13 @@ void callback(char *topic, byte *payload, unsigned int length)
         Serial.print((char)payload[i]);
     }
     Serial.println();
-    if ((char)payload[1] == 'N')
+    if ((char)payload[1] == 'N' || (char)payload[0] == '1')
     {
-        for (int i = 0; i < 4; i++)
-        {
-            if (stoveState > 5)
-            {
-                StoveSerial.write(stoveOn[i]);
-                delay(1);
-            }
-            else if (stoveState == 0)
-            {
-                StoveSerial.write(stoveOn[i]);
-                delay(1);
-            }
-        }
-        client.publish(onoff_topic, "ON", true);
-        delay(1000);
-        getStates();
+        sendStoveOn();
     }
-    else if ((char)payload[1] == 'F')
+    else if ((char)payload[1] == 'F' || (char)payload[0] == '0')
     {
-        for (int i = 0; i < 4; i++)
-        {
-            if (stoveState < 6)
-            {
-                if (stoveState > 0)
-                {
-                    StoveSerial.write(stoveOff[i]);
-                    delay(1);
-                }
-            }
-        }
-        client.publish(onoff_topic, "OFF", true);
-        delay(1000);
-        getStates();
-    }
-    else if ((char)payload[0] == '0')
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            if (stoveState < 6)
-            {
-                if (stoveState > 0)
-                {
-                    StoveSerial.write(stoveOff[i]);
-                    delay(1);
-                }
-            }
-        }
-        client.publish(onoff_topic, "OFF", true);
-        delay(1000);
-        getStates();
-    }
-    else if ((char)payload[0] == '1')
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            if (stoveState > 5)
-            {
-                StoveSerial.write(stoveOn[i]);
-                delay(1);
-            }
-            else if (stoveState == 0)
-            {
-                StoveSerial.write(stoveOn[i]);
-                delay(1);
-            }
-            client.publish(onoff_topic, "ON", true);
-            delay(1000);
-            getStates();
-        }
+        sendStoveOff();
     }
     else if ((char)payload[0] == 'f')
     {
@@ -314,8 +307,15 @@ void checkStoveReply() //Works only when request is RAM
     stoveRxData[1] = 0x00;
     while (StoveSerial.available()) //It has to be exactly 2 bytes, otherwise it's an error
     {
-        stoveRxData[rxCount] = StoveSerial.read();
-        rxCount++;
+        uint8_t b = StoveSerial.read();
+        if (rxCount < 2)
+        {
+            stoveRxData[rxCount] = b;
+        }
+        if (rxCount < 255)
+        {
+            rxCount++;
+        }
     }
     digitalWrite(ENABLE_RX, HIGH);
     if (rxCount == 2)
@@ -328,6 +328,7 @@ void checkStoveReply() //Works only when request is RAM
         {
         case stoveStateAddr:
             stoveState = val;
+            stateKnown = true;
             switch (stoveState)
             {
             case 0:
@@ -545,6 +546,7 @@ void getStates() //Calls all the get…() functions
     getTempSet();
     delay(100);
     getPwrSet();
+    delay(100);
     getFumeTemp();
     delay(100);
     getFlamePower();
@@ -564,9 +566,10 @@ void setup()
     pinMode(ENABLE_RX, OUTPUT);
     digitalWrite(ENABLE_RX, HIGH); //The led of the optocoupler is off
     pinMode(RESET_PIN, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(RESET_PIN), fullReset, FALLING); //We setup the reinit interrupt
+    attachInterrupt(digitalPinToInterrupt(RESET_PIN), onResetPin, FALLING); //We setup the reinit interrupt
     Serial.begin(115200);
     StoveSerial.begin(1200, SERIAL_MODE, RX_PIN, TX_PIN, false, 256);
+    pinMode(RX_PIN, INPUT_PULLUP); //Backup only: the internal pull-up is too weak for the PC817, keep the external one
     setup_wifi();
     client.setServer(mqtt_server, mqtt_port);
     client.setCallback(callback);
@@ -580,6 +583,7 @@ void loop()
         reconnect();
         client.subscribe(in_topic);
     }
+    handleResetRequest();
     client.loop();
     ArduinoOTA.handle();
     unsigned long currentMillis = millis();
